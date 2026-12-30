@@ -5,6 +5,11 @@ import { engineLogs, limbahLogs } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import crypto from "crypto";
 
+function getOpIndex(hourStr: string): number {
+  const h = parseInt(hourStr.split(":")[0], 10);
+  return (h - 7 + 24) % 24;
+}
+
 export async function POST(req: Request) {
   try {
     const { userId } = await auth();
@@ -18,47 +23,43 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
     }
 
-    if (department === "engine") {
-      // Delete existing for this date to perform a simple full replace (upsert)
-      await db.delete(engineLogs).where(eq(engineLogs.date, date));
-      
-      const insertData = [];
-      for (const [hour, params] of Object.entries(data)) {
-        if (Object.keys(params as object).length === 0) continue;
-        
-        insertData.push({
-          id: crypto.randomUUID(),
-          userId,
-          date,
-          hour,
-          ...params as any
-        });
-      }
-
-      if (insertData.length > 0) {
-        await db.insert(engineLogs).values(insertData);
-      }
-    } else if (department === "limbah") {
-      await db.delete(limbahLogs).where(eq(limbahLogs.date, date));
-      
-      const insertData = [];
-      for (const [hour, params] of Object.entries(data)) {
-        if (Object.keys(params as object).length === 0) continue;
-        
-        insertData.push({
-          id: crypto.randomUUID(),
-          userId,
-          date,
-          hour,
-          ...params as any
-        });
-      }
-
-      if (insertData.length > 0) {
-        await db.insert(limbahLogs).values(insertData);
-      }
-    } else {
+    if (department !== "engine" && department !== "limbah") {
       return NextResponse.json({ error: "Invalid department" }, { status: 400 });
+    }
+
+    const table = department === "engine" ? engineLogs : limbahLogs;
+    const today = new Date().toISOString().split("T")[0];
+    const currentOpIndex = (new Date().getHours() - 7 + 24) % 24;
+
+    // Only allow saving hours that haven't passed yet for today's date
+    const insertData = [];
+    for (const [hour, params] of Object.entries(data)) {
+      const paramEntries = Object.entries(params as Record<string, unknown>).filter(
+        ([, v]) => v !== undefined && v !== ""
+      );
+      if (paramEntries.length === 0) continue;
+
+      if (date === today && getOpIndex(hour) < currentOpIndex) {
+        // Past hour: skip so missed hours remain empty and existing DB rows stay untouched
+        continue;
+      }
+
+      // Delete existing row for this date + hour before inserting updated values
+      await db
+        .delete(table)
+        .where(and(eq(table.date, date), eq(table.hour, hour)));
+
+      insertData.push({
+        id: crypto.randomUUID(),
+        userId,
+        date,
+        hour,
+        ...(params as any),
+      });
+    }
+
+    if (insertData.length > 0) {
+      await db.insert(table).values(insertData);
     }
 
     return NextResponse.json({ success: true, message: "Data saved successfully" });

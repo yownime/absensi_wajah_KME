@@ -2,8 +2,8 @@ import { NextResponse } from "next/server";
 import { clerkClient } from "@clerk/nextjs/server";
 import { checkRole } from "@/lib/auth";
 import { db } from "@/db";
-import { engineLogs, limbahLogs } from "@/db/schema";
-import { desc, eq } from "drizzle-orm";
+import { engineLogs, limbahLogs, attendances } from "@/db/schema";
+import { desc, eq, and, gte, lt } from "drizzle-orm";
 
 export async function GET(req: Request) {
   try {
@@ -18,18 +18,25 @@ export async function GET(req: Request) {
 
     const table = department === "engine" ? engineLogs : limbahLogs;
 
-    // Fetch records for the requested date and recent available dates in parallel
-    const [records, recentRows, clerkUsers] = await Promise.all([
+    const dayStart = new Date(`${date}T00:00:00`);
+    const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+
+    // Fetch records for the requested date, recent available dates, attendances, and Clerk users in parallel
+    const [records, recentRows, dayAttendances, clerkUsers] = await Promise.all([
       db.select().from(table).where(eq(table.date, date)),
       db
         .selectDistinct({ date: table.date })
         .from(table)
         .orderBy(desc(table.date))
         .limit(10),
+      db
+        .select()
+        .from(attendances)
+        .where(and(gte(attendances.checkIn, dayStart), lt(attendances.checkIn, dayEnd))),
       clerkClient().then((c) => c.users.getUserList({ limit: 100 })),
     ]);
 
-    const userMap = new Map<string, { name: string; email: string }>();
+    const userMap = new Map<string, { name: string; email: string; role: string }>();
     for (const u of clerkUsers.data) {
       const name =
         `${u.firstName || ""} ${u.lastName || ""}`.trim() ||
@@ -38,8 +45,25 @@ export async function GET(req: Request) {
       userMap.set(u.id, {
         name,
         email: u.emailAddresses[0]?.emailAddress || "-",
+        role: (u.publicMetadata?.role as string) || "",
       });
     }
+
+    const lateAttendances = dayAttendances
+      .filter((a) => (a.lateMinutes ?? 0) > 0 && userMap.get(a.userId)?.role === department)
+      .map((a) => {
+        const u = userMap.get(a.userId);
+        const checkInDate = new Date(a.checkIn);
+        return {
+          name: u?.name || a.userId,
+          shift: a.shift,
+          checkInTime: checkInDate.toLocaleTimeString("id-ID", {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+          lateMinutes: a.lateMinutes ?? 0,
+        };
+      });
 
     const data: Record<string, Record<string, string>> = {};
     const operatorsByHour: Record<string, { name: string; email: string }> = {};
@@ -68,6 +92,7 @@ export async function GET(req: Request) {
       operatorsByHour,
       operators: Array.from(operatorSet),
       recentDates: recentRows.map((r) => r.date),
+      lateAttendances,
     });
   } catch (error) {
     console.error("Error fetching admin logsheets:", error);

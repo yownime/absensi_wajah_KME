@@ -1,8 +1,18 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { Save, AlertTriangle, RefreshCw } from "lucide-react";
+import { Save, AlertTriangle, RefreshCw, Lock } from "lucide-react";
 import { ENGINE_PARAMS, LIMBAH_PARAMS, HOURS } from "@/lib/constants";
+
+function getOpIndex(hourStr: string): number {
+  const h = parseInt(hourStr.split(":")[0], 10);
+  return (h - 7 + 24) % 24;
+}
+
+function getCurrentOpIndex(): number {
+  const h = new Date().getHours();
+  return (h - 7 + 24) % 24;
+}
 
 interface LogsheetTableProps {
   department: "engine" | "limbah";
@@ -14,7 +24,21 @@ export default function LogsheetTable({ department, date, readOnly = false }: Lo
   const [data, setData] = useState<Record<string, Record<string, string>>>({});
   const [isSaving, setIsSaving] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [currentOpIndex, setCurrentOpIndex] = useState<number>(() => getCurrentOpIndex());
   const params = department === "engine" ? ENGINE_PARAMS : LIMBAH_PARAMS;
+
+  useEffect(() => {
+    if (readOnly) return;
+    const timer = setInterval(() => {
+      setCurrentOpIndex(getCurrentOpIndex());
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [readOnly]);
+
+  const isHourLocked = (hour: string) => {
+    if (readOnly) return true;
+    return getOpIndex(hour) < currentOpIndex;
+  };
 
   // Load data from API or localStorage
   useEffect(() => {
@@ -55,7 +79,7 @@ export default function LogsheetTable({ department, date, readOnly = false }: Lo
   }, [department, date, readOnly]);
 
   const handleChange = (hour: string, paramId: string, value: string) => {
-    if (readOnly) return;
+    if (isHourLocked(hour)) return;
     const newData = {
       ...data,
       [hour]: {
@@ -150,9 +174,22 @@ export default function LogsheetTable({ department, date, readOnly = false }: Lo
             </tr>
           </thead>
           <tbody>
-            {HOURS.map((hour, idx) => (
-              <tr key={hour} className={`border-b border-gray-100 hover:bg-agency-cream transition-colors ${idx % 2 === 0 ? 'bg-white' : 'bg-gray-50/50'}`}>
-                <td className={`px-6 py-4 font-bold text-agency-dark sticky left-0 z-10 border-r border-gray-100 ${idx % 2 === 0 ? 'bg-white' : 'bg-gray-50/50'}`}>{hour}</td>
+            {HOURS.map((hour, idx) => {
+              const locked = isHourLocked(hour);
+              const passed = !readOnly && getOpIndex(hour) < currentOpIndex;
+              return (
+              <tr key={hour} className={`border-b border-gray-100 transition-colors ${passed ? 'bg-gray-100/80 text-gray-400' : `hover:bg-agency-cream ${idx % 2 === 0 ? 'bg-white' : 'bg-gray-50/50'}`}`}>
+                <td className={`px-6 py-4 font-bold sticky left-0 z-10 border-r border-gray-100 ${passed ? 'bg-gray-100 text-gray-400' : `text-agency-dark ${idx % 2 === 0 ? 'bg-white' : 'bg-gray-50/50'}`}`}>
+                  <div className="flex items-center gap-2">
+                    <span>{hour}</span>
+                    {passed && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-gray-200 text-gray-500" title="Jam sudah terlewat">
+                        <Lock className="w-3 h-3" />
+                        Lewat
+                      </span>
+                    )}
+                  </div>
+                </td>
                 {params.map(p => {
                   const val = data[hour]?.[p.id] || "";
                   const isWarning = checkWarning(p, val);
@@ -162,10 +199,10 @@ export default function LogsheetTable({ department, date, readOnly = false }: Lo
                         type={p.type}
                         value={val}
                         onChange={(e) => handleChange(hour, p.id, e.target.value)}
-                        disabled={readOnly}
+                        disabled={locked}
                         className={`w-full bg-transparent border rounded-lg px-3 py-2.5 text-agency-dark font-semibold focus:outline-none focus:ring-2 focus:ring-agency-lime focus:border-transparent transition-all ${
                           isWarning ? 'border-red-400 bg-red-50 text-red-700 focus:ring-red-500' : 'border-gray-200 hover:border-gray-300'
-                        } ${readOnly ? 'opacity-70 cursor-not-allowed bg-gray-50' : ''}`}
+                        } ${locked ? 'opacity-60 cursor-not-allowed bg-gray-100 text-gray-400' : ''}`}
                         placeholder="-"
                       />
                       {isWarning && (
@@ -177,7 +214,8 @@ export default function LogsheetTable({ department, date, readOnly = false }: Lo
                   );
                 })}
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>
