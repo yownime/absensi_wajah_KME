@@ -1,7 +1,7 @@
 import { checkRole } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { UserPlus, LayoutDashboard, LogOut, ClipboardList } from "lucide-react";
+import { UserPlus, LayoutDashboard, LogOut, ClipboardList, FileText } from "lucide-react";
 import { SignOutButton } from "@clerk/nextjs";
 
 export default async function AdminLayout({
@@ -44,6 +44,13 @@ export default async function AdminLayout({
           >
             <ClipboardList className="w-5 h-5 group-hover:scale-110 transition-transform" />
             Rekap Absensi
+          </Link>
+          <Link
+            href="/admin/laporan"
+            className="flex items-center gap-3 px-4 py-3.5 rounded-2xl hover:bg-agency-lime hover:text-agency-dark text-gray-300 transition-all font-semibold group"
+          >
+            <FileText className="w-5 h-5 group-hover:scale-110 transition-transform" />
+            Laporan Logsheet
           </Link>
         </nav>
         <div className="mt-auto relative z-10 pt-4 border-t border-white/10">
